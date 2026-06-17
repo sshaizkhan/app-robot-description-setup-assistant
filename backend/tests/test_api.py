@@ -5,10 +5,12 @@ from fastapi.testclient import TestClient
 from rdsa_web.app import create_app
 from rdsa_web.catalog import RobotCatalog
 
-# web/backend/tests/test_api.py -> repo root is 3 levels up.
+# This app is vendored as a submodule at <superproject>/deps/app-robot-description-setup-assistant.
+# backend/tests/test_api.py -> superproject root is 4 levels up; the catalog
+# YAML lives in the parent robot-description-setup-assistant repo.
 # Canonical multi-file catalog directory (from_file detects + merges it).
 ROBOTS_YAML = (
-    Path(__file__).resolve().parents[3]
+    Path(__file__).resolve().parents[4]
     / "robot_description_setup_assistant"
     / "config"
     / "catalog"

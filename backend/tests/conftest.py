@@ -3,8 +3,10 @@ from pathlib import Path
 
 import pytest
 
-# web/backend/tests/conftest.py -> repo root is 3 levels up.
-REPO_ROOT = Path(__file__).resolve().parents[3]
+# This app is vendored as a submodule at <superproject>/deps/app-robot-description-setup-assistant.
+# backend/tests/conftest.py -> superproject root is 4 levels up; the catalog
+# YAML lives in the parent robot-description-setup-assistant repo.
+REPO_ROOT = Path(__file__).resolve().parents[4]
 # Canonical multi-file catalog (directory of *.yml). RobotCatalog.from_file
 # detects a directory and merges every file under it.
 ROBOTS_YAML = (

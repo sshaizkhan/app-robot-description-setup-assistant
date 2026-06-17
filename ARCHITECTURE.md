@@ -23,14 +23,14 @@ the C++, Python, and TypeScript code come together to serve the web UI.
 > | Concern | Owner | Language | Where |
 > |---|---|---|---|
 > | Robot catalog (list/filter/categories) | `robot_catalog_server` node + `RobotCatalogCore` | **C++** | `robot_catalog_core/`, `robot_catalog_server/` |
-> | Catalog ↔ web bridge (ROS service client) | `CatalogClient` / `CppCatalog` | **Python (rclpy)** | `web/backend/rdsa_web/catalog_client.py` |
-> | HTTP/WebSocket API | FastAPI app | **Python (uvicorn)** | `web/backend/rdsa_web/app.py` |
-> | xacro → URDF XML expansion | `resolve_urdf` (shells out to `xacro` CLI) | **Python** | `web/backend/rdsa_web/urdf.py` |
-> | URDF XML → 3D scene + joints | `urdf-loader` (three.js) | **TypeScript** | `web/frontend/src/Viewer3D.tsx` |
-> | `package://` mesh file serving | `resolve_mesh_path` | **Python** | `web/backend/rdsa_web/meshes.py` |
-> | `/joint_states` subscribe → WebSocket relay | `JointStateRelay` | **Python (rclpy)** | `web/backend/rdsa_web/ros_bridge.py` |
+> | Catalog ↔ web bridge (ROS service client) | `CatalogClient` / `CppCatalog` | **Python (rclpy)** | `backend/rdsa_catalog_client.py` |
+> | HTTP/WebSocket API | FastAPI app | **Python (uvicorn)** | `backend/rdsa_app.py` |
+> | xacro → URDF XML expansion | `resolve_urdf` (shells out to `xacro` CLI) | **Python** | `backend/rdsa_urdf.py` |
+> | URDF XML → 3D scene + joints | `urdf-loader` (three.js) | **TypeScript** | `frontend/src/Viewer3D.tsx` |
+> | `package://` mesh file serving | `resolve_mesh_path` | **Python** | `backend/rdsa_meshes.py` |
+> | `/joint_states` subscribe → WebSocket relay | `JointStateRelay` | **Python (rclpy)** | `backend/rdsa_ros_bridge.py` |
 > | `/joint_states` **publishing** | NOT in this stack — external | — | generated bringup pkg / robot driver |
-> | Generated bringup package (zip) | `build_package_zip` | **Python** | `web/backend/rdsa_web/package_gen.py` |
+> | Generated bringup package (zip) | `build_package_zip` | **Python** | `backend/rdsa_package_gen.py` |
 
 ---
 
@@ -38,7 +38,7 @@ the C++, Python, and TypeScript code come together to serve the web UI.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│  Browser (React + three.js)            web/frontend/                   │
+│  Browser (React + three.js)            frontend/                   │
 │                                                                        │
 │   api.ts ───HTTP──┐     jointSocket.ts ───WS──┐   Viewer3D.tsx         │
 │   (robots,        │     (/ws/joint_states)    │   • urdf-loader parses │
@@ -50,7 +50,7 @@ the C++, Python, and TypeScript code come together to serve the web UI.
                      │ HTTP                       │ WebSocket
                      ▼                            ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│  FastAPI / uvicorn  (Python)           web/backend/rdsa_web/app.py     │
+│  FastAPI / uvicorn  (Python)           backend/rdsa_app.py     │
 │                                                                        │
 │  /api/robots, /api/categories, /api/robots/filter                     │
 │        └── catalog (CppCatalog)  ──rclpy service call──┐               │
@@ -84,7 +84,7 @@ URDF handling happens in **two stages, two different places**:
 
 ### Stage A — xacro → URDF XML (server-side, Python)
 
-`web/backend/rdsa_web/urdf.py :: resolve_urdf(robot)`:
+`backend/rdsa_urdf.py :: resolve_urdf(robot)`:
 
 1. Resolves the robot's `urdf_package` share dir via `ament_index_python`.
 2. Runs the **`xacro` CLI** as a subprocess on `share/<urdf_path>` with the
@@ -100,7 +100,7 @@ The backend does **not** hand-roll any XML parsing here — it just captures
 
 ### Stage B — URDF XML → 3D scene graph (client-side, TypeScript)
 
-`web/frontend/src/Viewer3D.tsx` uses **`urdf-loader`** (a three.js loader):
+`frontend/src/Viewer3D.tsx` uses **`urdf-loader`** (a three.js loader):
 
 - `loader.parse(urdfXml)` builds the link/joint tree as three.js objects.
 - `loader.parseCollision = true` so collision geometry loads too.
@@ -116,10 +116,10 @@ URDF mesh references look like `package://ur_description/meshes/base.stl`.
 `urdf-loader` can't fetch those directly, so:
 
 1. `Viewer3D` sets `loader.packages = pkg => resolvePackageUrl(meshBase, ...)`
-   (`web/frontend/src/meshUrl.ts`), turning `package://PKG/rel` into
+   (`frontend/src/meshUrl.ts`), turning `package://PKG/rel` into
    `/meshes/PKG/rel`.
 2. The browser requests `GET /meshes/{pkg}/{rel}`.
-3. Backend `web/backend/rdsa_web/meshes.py :: resolve_mesh_path(pkg, rel)`
+3. Backend `backend/rdsa_meshes.py :: resolve_mesh_path(pkg, rel)`
    resolves the package share dir (ament_index) and returns the file — with a
    **path-traversal guard** (`..` collapsed lexically, containment checked;
    symlinks intentionally not resolved so merged/symlink colcon installs work).
@@ -140,7 +140,7 @@ the fewest self-collisions using shrunk AABB overlap tests).
 
 ### Live mode (mirrors a running ROS graph)
 
-1. `web/backend/rdsa_web/ros_bridge.py :: JointStateRelay` is an **rclpy node**
+1. `backend/rdsa_ros_bridge.py :: JointStateRelay` is an **rclpy node**
    (`rdsa_joint_relay`) that **subscribes** to `/joint_states` (`sensor_msgs/
    JointState`) and keeps the latest `{joint: position}` map. It spins in a
    background thread; creation is double-checked-locked so concurrent WS clients
@@ -185,7 +185,7 @@ The robot catalog (the list of 20 robots, 3 categories, and filtering) is the
 
 ### Python bridge
 
-`web/backend/rdsa_web/catalog_client.py`:
+`backend/rdsa_catalog_client.py`:
 
 - `CatalogClient` — a thin **rclpy** client (`rdsa_catalog_client` node) that
   calls the services concurrently (a background executor spins the node so many
@@ -245,7 +245,7 @@ files.
 ## 6. Process model at runtime
 
 Two processes run together (started by `robot_description_setup_assistant/launch/
-webui.launch.py`, or manually — see `web/QUICKSTART.md`):
+webui.launch.py`, or manually — see `QUICKSTART.md`):
 
 1. **`robot_catalog_server`** (C++ rclcpp node) — the catalog source of truth.
 2. **uvicorn** running FastAPI with `RDSA_CATALOG_BACKEND=cpp` — serves the HTTP

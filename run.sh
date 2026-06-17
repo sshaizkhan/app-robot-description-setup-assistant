@@ -2,7 +2,7 @@
 # Build the frontend and serve the whole app (API + SPA) from one FastAPI server.
 # Bootstraps the Python venv on first run.
 #
-# Usage: web/run.sh [host] [port]
+# Usage: run.sh [host] [port]
 #   Requires: npm, python3 (or uv), and a sourced ROS env
 #   (or RDSA_ROBOTS_YAML pointing at config/robots.yaml).
 set -euo pipefail
