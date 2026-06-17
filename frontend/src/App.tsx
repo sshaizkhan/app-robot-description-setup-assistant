@@ -122,6 +122,14 @@ export function App() {
   const toggleTheme = () =>
     setTheme((t) => (t === "dark" ? "light" : "dark"));
 
+  // Logo doubles as "home": return to the start screen (post-intro landing).
+  const goHome = () => {
+    setViewerOpen(false);
+    setSelectedId(null);
+    setView("catalog");
+    setStarted(false);
+  };
+
   useEffect(() => {
     if (!live || !selectedId) {
       setLiveJoints(null);
@@ -181,7 +189,15 @@ export function App() {
     <div className="app">
       <header className="app-header">
         <h1 className="app-title">
-          <Logo theme={theme} />
+          <button
+            type="button"
+            className="home-button"
+            onClick={goHome}
+            aria-label="Home"
+            title="Home"
+          >
+            <Logo theme={theme} />
+          </button>
         </h1>
         <div className="header-actions">
           <button

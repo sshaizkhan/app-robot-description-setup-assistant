@@ -206,9 +206,21 @@ button { font-family: inherit; }
 }
 .app-logo {
   display: block;
-  height: 30px;
+  height: 46px;
   width: auto;
 }
+/* Logo doubles as a "home" control (back to the start screen). */
+.home-button {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.home-button:hover { opacity: 0.85; }
+.home-button:focus-visible { outline: 2px solid var(--accent, #4a7); outline-offset: 3px; }
 .start-title { max-width: none; }
 .start-logo { display: block; height: clamp(56px, 9vw, 104px); width: auto; }
 
