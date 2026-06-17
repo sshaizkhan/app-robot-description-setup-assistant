@@ -162,7 +162,7 @@ export function App() {
   const selectedRobot = robots.find((r) => r.id === selectedId) ?? null;
 
   if (showIntro) {
-    return <Intro onDone={() => setShowIntro(false)} />;
+    return <Intro onDone={() => setShowIntro(false)} robotCount={total} />;
   }
 
   if (error) return <p role="alert">{error}</p>;

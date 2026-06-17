@@ -1,25 +1,35 @@
 import { useEffect, useState } from "react";
 
-const LINES = [
-  "$ rdsa --init",
-  "booting robot description setup assistant",
-  "",
-  "for (const robot of catalog) {",
-  "  load(robot.urdf)       ok",
-  "  resolve(meshes)        ok",
-  "  validate(packages)     ok",
-  "}",
-  "",
-  "→ 20 robots ready",
-];
-
 const STEP_MS = 130;
+
+function buildLines(robotCount?: number): string[] {
+  // Last line reflects the real catalog size (from the backend). Until the
+  // count has loaded, stay generic rather than print a stale/zero number.
+  const ready =
+    robotCount && robotCount > 0
+      ? `→ ${robotCount} robots ready`
+      : "→ catalog ready";
+  return [
+    "$ rdsa --init",
+    "booting robot description setup assistant",
+    "",
+    "for (const robot of catalog) {",
+    "  load(robot.urdf)       ok",
+    "  resolve(meshes)        ok",
+    "  validate(packages)     ok",
+    "}",
+    "",
+    ready,
+  ];
+}
 
 interface IntroProps {
   onDone: () => void;
+  robotCount?: number;
 }
 
-export function Intro({ onDone }: IntroProps) {
+export function Intro({ onDone, robotCount }: IntroProps) {
+  const LINES = buildLines(robotCount);
   const [shown, setShown] = useState(0);
   const [leaving, setLeaving] = useState(false);
 
