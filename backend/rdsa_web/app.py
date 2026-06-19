@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .catalog import RobotCatalog
@@ -28,7 +29,11 @@ class _QuietPathsFilter(logging.Filter):
         # uvicorn.access args: (client, method, path, http_version, status)
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2]
-            if path.startswith("/meshes/") or path.endswith("/image"):
+            if (
+                path.startswith("/meshes/")
+                or path.startswith("/meshes-opt/")
+                or path.endswith("/image")
+            ):
                 return False
         return True
 
@@ -62,11 +67,29 @@ def _make_catalog():
     return _default_catalog()
 
 
+def _default_mesh_opt_dir() -> Path:
+    """Where optimized GLBs live: env override, else <repo>/meshes-opt.
+
+    Mirrors backend/scripts/optimize_meshes.py's default so the converter and
+    the server agree without configuration.
+        this file: deps/app-.../backend/rdsa_web/app.py
+        parents:   [0]rdsa_web [1]backend [2]app-... [3]deps [4]<repo root>
+    """
+    override = os.environ.get("RDSA_MESH_OPT_DIR")
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[4] / "meshes-opt"
+
+
 def create_app(catalog=None, relay=None, frontend_dist=None) -> FastAPI:
     app = FastAPI(title="RDSA Web", version="0.1.0")
+    # Compress text-heavy responses (URDF XML, JSON, any remaining .dae/.stl).
+    # Skips already-compact binaries below the threshold.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     catalog = catalog or _make_catalog()
     relay = relay if relay is not None else JointStateRelay()
     frontend_dist = frontend_dist or os.environ.get("RDSA_FRONTEND_DIST")
+    mesh_opt_dir = _default_mesh_opt_dir().resolve()
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -164,6 +187,26 @@ def create_app(catalog=None, relay=None, frontend_dist=None) -> FastAPI:
         return Response(
             content=data,
             media_type=media_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/meshes-opt/{rel:path}")
+    def mesh_opt(rel: str) -> Response:
+        # Pre-optimized GLBs (+ manifest.json) generated offline by
+        # backend/scripts/optimize_meshes.py. Served straight off disk and
+        # uncapped: welded/Draco GLBs are tiny compared to the source COLLADA.
+        target = (mesh_opt_dir / rel).resolve()
+        if mesh_opt_dir not in target.parents:  # path-traversal guard
+            raise HTTPException(status_code=404, detail="not found")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="not found")
+        media = {
+            ".glb": "model/gltf-binary",
+            ".json": "application/json",
+        }.get(target.suffix.lower(), "application/octet-stream")
+        return Response(
+            content=target.read_bytes(),
+            media_type=media,
             headers={"Cache-Control": "public, max-age=86400"},
         )
 

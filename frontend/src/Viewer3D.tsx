@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import URDFLoader, { type URDFRobot } from "urdf-loader";
 import { resolvePackageUrl } from "./meshUrl";
+import { getGltfLoader, loadManifest, optGlbUrl } from "./meshOpt";
 import { meshNameFromUrl } from "./meshError";
 
 type AnyObj = THREE.Object3D & {
@@ -292,7 +293,7 @@ export function Viewer3D({
         done: (mesh: THREE.Object3D, err?: Error) => void,
       ) => {
         pending += 1;
-        def.call(l, path, manager, (mesh: THREE.Object3D, err?: Error) => {
+        const settle = (mesh: THREE.Object3D, err?: Error) => {
           if (err) {
             console.warn(`Viewer3D: mesh failed to load: ${path}`, err);
             failed.push(path);
@@ -300,6 +301,24 @@ export function Viewer3D({
           done(mesh, err);
           pending -= 1;
           maybeReveal();
+        };
+        // Prefer a pre-optimized GLB when the manifest lists one (oversized
+        // COLLADA meshes converted offline); fall back to the original .dae.
+        loadManifest().then(() => {
+          const glb = optGlbUrl(path);
+          if (!glb) {
+            def.call(l, path, manager, settle);
+            return;
+          }
+          getGltfLoader().load(
+            glb,
+            (gltf) => settle(gltf.scene),
+            undefined,
+            (err) => {
+              console.warn(`Viewer3D: optimized GLB failed, using source: ${glb}`, err);
+              def.call(l, path, manager, settle);
+            },
+          );
         });
       };
       return l;
