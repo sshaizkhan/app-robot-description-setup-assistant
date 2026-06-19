@@ -6,6 +6,12 @@ import URDFLoader, { type URDFRobot } from "urdf-loader";
 import { resolvePackageUrl } from "./meshUrl";
 import { getGltfLoader, loadManifest, optGlbUrl } from "./meshOpt";
 import { meshNameFromUrl } from "./meshError";
+import {
+  DEFAULT_IMAGE_SETTINGS,
+  IMAGE_RANGES,
+  imageFilterCss,
+  useViewerImageSettings,
+} from "./viewerImageSettings";
 
 type AnyObj = THREE.Object3D & {
   isURDFLink?: boolean;
@@ -190,6 +196,17 @@ export function Viewer3D({
   // File names of meshes that failed to load (e.g. 413 — over the server size
   // cap). Surfaced as a non-blocking banner; the rest of the robot still shows.
   const [meshErrors, setMeshErrors] = useState<string[]>([]);
+  // Shared brightness/saturation/contrast, applied as a CSS filter on the
+  // canvas and synced across every viewer (persisted to localStorage).
+  const [image, setImage] = useViewerImageSettings();
+  const [showImage, setShowImage] = useState(false);
+
+  // Apply the image filter to the canvas wrapper whenever settings change.
+  // Set on the persistent mount div (not the canvas, which is recreated per
+  // robot), so it survives model reloads.
+  useEffect(() => {
+    if (mountRef.current) mountRef.current.style.filter = imageFilterCss(image);
+  }, [image]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -231,7 +248,9 @@ export function Viewer3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.5;
+    // Lower base exposure: 1.5 blew out highlights. Fine-tune live via the
+    // brightness/saturation/contrast controls (CSS filter on the canvas).
+    renderer.toneMappingExposure = 1.1;
     mount.appendChild(renderer.domElement);
 
     // Image-based lighting: metallic/standard URDF materials look flat and dull
@@ -500,16 +519,53 @@ export function Viewer3D({
             />
             <span>Show collision</span>
           </label>
-          {!liveJoints && joints.length > 0 && (
+          <div className="viewer-action-buttons">
             <button
               type="button"
-              className="randomize-btn"
-              onClick={randomizePose}
+              className="img-adjust-btn"
+              aria-pressed={showImage}
+              onClick={() => setShowImage((s) => !s)}
             >
-              ⟲ Randomize pose
+              ◐ Image
             </button>
-          )}
+            {!liveJoints && joints.length > 0 && (
+              <button
+                type="button"
+                className="randomize-btn"
+                onClick={randomizePose}
+              >
+                ⟲ Randomize pose
+              </button>
+            )}
+          </div>
         </div>
+        {showImage && (
+          <div className="viewer-image-panel">
+            {(["brightness", "saturation", "contrast"] as const).map((k) => (
+              <label className="image-row" key={k}>
+                <span className="image-label">
+                  {k}
+                  <em>{image[k].toFixed(2)}</em>
+                </span>
+                <input
+                  type="range"
+                  min={IMAGE_RANGES[k].min}
+                  max={IMAGE_RANGES[k].max}
+                  step={IMAGE_RANGES[k].step}
+                  value={image[k]}
+                  onChange={(e) => setImage({ [k]: Number(e.target.value) })}
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              className="image-reset"
+              onClick={() => setImage(DEFAULT_IMAGE_SETTINGS)}
+            >
+              Reset to defaults
+            </button>
+          </div>
+        )}
         {liveJoints ? (
           <p className="live-note">Live ROS joint states</p>
         ) : (
