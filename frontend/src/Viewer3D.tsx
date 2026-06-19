@@ -2,162 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import URDFLoader, { type URDFRobot } from "urdf-loader";
-import { resolvePackageUrl } from "./meshUrl";
+import { type URDFRobot } from "urdf-loader";
 import { meshNameFromUrl } from "./meshError";
-
-type AnyObj = THREE.Object3D & {
-  isURDFLink?: boolean;
-  isURDFVisual?: boolean;
-};
-
-const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-
-/** Free GPU resources (geometries, materials, textures) under an object. */
-function disposeObject3D(root: THREE.Object3D): void {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    mesh.geometry?.dispose?.();
-    const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
-    if (!material) return;
-    const mats = Array.isArray(material) ? material : [material];
-    for (const mat of mats) {
-      for (const key of Object.keys(mat)) {
-        const value = (mat as unknown as Record<string, unknown>)[key];
-        if (value && (value as { isTexture?: boolean }).isTexture) {
-          (value as THREE.Texture).dispose();
-        }
-      }
-      mat.dispose();
-    }
-  });
-}
-
-/** Nearest URDFLink ancestor name for an object, or "" if none. */
-function owningLink(obj: THREE.Object3D): string {
-  let p: THREE.Object3D | null = obj.parent;
-  while (p && !(p as AnyObj).isURDFLink) p = p.parent;
-  return p ? p.name : "";
-}
-
-const COMMON_TOOL_FRAMES = [
-  "tool0",
-  "flange",
-  "tool_frame",
-  "ee_link",
-  "tcp",
-  "gripper_mount_link",
-];
-
-/**
- * Resolve the link an end-effector should mount to. Prefers the catalog's
- * declared tool frame, then common conventional names, then the deepest link in
- * the kinematic chain (the chain tip). Returns the robot root only as a last
- * resort — better a visible best-effort than a hard-coded "tool0" that silently
- * drops the EE at the base.
- */
-function findToolFrame(
-  robot: URDFRobot,
-  preferred?: string,
-): THREE.Object3D {
-  for (const name of [preferred, ...COMMON_TOOL_FRAMES]) {
-    if (!name) continue;
-    const obj = robot.getObjectByName(name);
-    if (obj) return obj;
-  }
-  let tip: THREE.Object3D | null = null;
-  let bestDepth = -1;
-  robot.traverse((c) => {
-    if (!(c as AnyObj).isURDFLink) return;
-    let depth = 0;
-    let p: THREE.Object3D | null = c.parent;
-    while (p && p !== robot) {
-      depth += 1;
-      p = p.parent;
-    }
-    if (depth > bestDepth) {
-      bestDepth = depth;
-      tip = c;
-    }
-  });
-  if (!tip) {
-    console.warn("Viewer3D: no tool frame found; mounting EE at robot root");
-  }
-  return tip ?? robot;
-}
-
-/** Group each link's own visual meshes (by owning link name). */
-function collectLinkMeshes(robot: URDFRobot): Map<string, THREE.Object3D[]> {
-  const groups = new Map<string, THREE.Object3D[]>();
-  robot.traverse((o) => {
-    if ((o as AnyObj).isURDFVisual) {
-      const name = owningLink(o);
-      if (!name) return;
-      const arr = groups.get(name) ?? [];
-      arr.push(o);
-      groups.set(name, arr);
-    }
-  });
-  return groups;
-}
-
-/** Pairs of links directly connected by a joint (always "touch"; ignore). */
-function buildAdjacency(robot: URDFRobot): Set<string> {
-  const adj = new Set<string>();
-  const joints = robot.joints as Record<string, THREE.Object3D>;
-  for (const name of Object.keys(joints)) {
-    const joint = joints[name];
-    let parent: THREE.Object3D | null = joint.parent;
-    while (parent && !(parent as AnyObj).isURDFLink) parent = parent.parent;
-    let child: THREE.Object3D | null = null;
-    joint.traverse((o) => {
-      if (!child && o !== joint && (o as AnyObj).isURDFLink) child = o;
-    });
-    if (parent && child) adj.add(pairKey(parent.name, (child as THREE.Object3D).name));
-  }
-  return adj;
-}
-
-/** Count intersecting, non-adjacent link pairs using shrunk world AABBs. */
-function selfCollisionCount(
-  groups: Map<string, THREE.Object3D[]>,
-  adj: Set<string>,
-): number {
-  const names = [...groups.keys()];
-  const center = new THREE.Vector3();
-  const size = new THREE.Vector3();
-  const boxes = names.map((n) => {
-    const box = new THREE.Box3();
-    for (const mesh of groups.get(n)!) box.expandByObject(mesh);
-    if (!box.isEmpty()) {
-      box.getCenter(center);
-      box.getSize(size).multiplyScalar(0.8); // shrink to offset AABB over-estimate
-      box.setFromCenterAndSize(center, size);
-    }
-    return box;
-  });
-  let count = 0;
-  for (let i = 0; i < names.length; i++) {
-    for (let j = i + 1; j < names.length; j++) {
-      if (adj.has(pairKey(names[i], names[j]))) continue;
-      if (boxes[i].isEmpty() || boxes[j].isEmpty()) continue;
-      if (boxes[i].intersectsBox(boxes[j])) count++;
-    }
-  }
-  return count;
-}
-
-interface Attach {
-  tool_frame?: string;
-  mount_frame?: string;
-  xyz?: number[];
-  rpy?: number[];
-}
-
-interface AssemblyPart {
-  urdfXml: string;
-  attach?: Attach;
-}
+import {
+  type Attach,
+  type AssemblyPart,
+  disposeObject3D,
+  findToolFrame,
+  makeUrdfLoader,
+  movableJoints,
+  randomizeNonCollidingPose,
+} from "./robotScene";
 
 interface Viewer3DProps {
   urdfXml: string; // the arm
@@ -280,30 +135,17 @@ export function Viewer3D({
       if (parseDone && pending === 0) reveal();
     };
 
-    const makeLoader = (withCollision: boolean): URDFLoader => {
-      const l = new URDFLoader();
-      l.packages = (pkg: string) =>
-        resolvePackageUrl(meshBase, `package://${pkg}`);
-      l.parseCollision = withCollision;
-      const def = l.loadMeshCb;
-      l.loadMeshCb = (
-        path: string,
-        manager: THREE.LoadingManager,
-        done: (mesh: THREE.Object3D, err?: Error) => void,
-      ) => {
-        pending += 1;
-        def.call(l, path, manager, (mesh: THREE.Object3D, err?: Error) => {
-          if (err) {
-            console.warn(`Viewer3D: mesh failed to load: ${path}`, err);
-            failed.push(path);
-          }
-          done(mesh, err);
+    const makeLoader = (withCollision: boolean) =>
+      makeUrdfLoader(meshBase, withCollision, {
+        onPending: () => {
+          pending += 1;
+        },
+        onSettled: () => {
           pending -= 1;
           maybeReveal();
-        });
-      };
-      return l;
-    };
+        },
+        onFailed: (path) => failed.push(path),
+      });
 
     // Base (optional): on the ground; the arm sits on top at this height.
     const baseHeight = base?.attach?.xyz?.[2] ?? 0;
@@ -316,9 +158,7 @@ export function Viewer3D({
     robot.position.z = baseHeight;
     assembly.add(robot);
     robotRef.current = robot;
-    const movable = Object.entries(robot.joints)
-      .filter(([, j]) => j.jointType !== "fixed")
-      .map(([name]) => name);
+    const movable = movableJoints(robot);
     setJoints(movable);
     setValues(Object.fromEntries(movable.map((n) => [n, 0])));
 
@@ -404,49 +244,12 @@ export function Viewer3D({
     robotRef.current?.setJointValue(name, value);
   };
 
-  const sampleJoint = (robot: URDFRobot, name: string): number => {
-    const joint = (robot.joints as Record<string, { limit?: { lower?: number; upper?: number } }>)[name];
-    const lo = joint?.limit?.lower;
-    const hi = joint?.limit?.upper;
-    if (typeof lo === "number" && typeof hi === "number" && hi > lo) {
-      return lo + Math.random() * (hi - lo);
-    }
-    return (Math.random() * 2 - 1) * Math.PI;
-  };
-
-  const applyPose = (robot: URDFRobot, pose: Record<string, number>) => {
-    for (const [name, value] of Object.entries(pose)) {
-      robot.setJointValue(name, value);
-    }
-    robot.updateMatrixWorld(true);
-  };
-
   // Rejection-sample a random pose with no self-collision (best-effort).
   const randomizePose = () => {
     const robot = robotRef.current;
-    if (!robot || joints.length === 0) return;
-
-    const groups = collectLinkMeshes(robot);
-    const adj = buildAdjacency(robot);
-
-    let best: Record<string, number> | null = null;
-    let bestScore = Infinity;
-    for (let attempt = 0; attempt < 60; attempt++) {
-      const pose: Record<string, number> = {};
-      for (const name of joints) pose[name] = sampleJoint(robot, name);
-      applyPose(robot, pose);
-      const score = selfCollisionCount(groups, adj);
-      if (score < bestScore) {
-        bestScore = score;
-        best = pose;
-      }
-      if (score === 0) break;
-    }
-
-    if (best) {
-      applyPose(robot, best);
-      setValues(best);
-    }
+    if (!robot) return;
+    const best = randomizeNonCollidingPose(robot, joints);
+    if (best) setValues(best);
   };
 
   return (

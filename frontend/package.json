@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "render": "node scripts/render-robots.mjs"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.2",
@@ -23,6 +24,7 @@
     "@types/three": "^0.169.0",
     "@vitejs/plugin-react": "^4.3.1",
     "jsdom": "^24.1.0",
+    "puppeteer": "^23.0.0",
     "typescript": "^5.5.3",
     "vite": "^5.3.4",
     "vitest": "^2.0.4"
